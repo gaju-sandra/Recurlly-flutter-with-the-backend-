@@ -1,6 +1,6 @@
 import pg from 'pg';
 
-// Creates the database named in DATABASE_URL (e.g. "recurrly") if it doesn't exist yet.
+// Creates the database named in DATABASE_URL (e.g. "recurrly_db") if it doesn't exist yet.
 // You can't create a database while connected to it, so we connect to the built-in
 // "postgres" database first, the same one pgAdmin uses.
 
