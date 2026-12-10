@@ -62,3 +62,13 @@ export function nextRenewalDate(startDate: string, frequency: Frequency, from: s
   }
   return format(date);
 }
+
+/** Whole days from `from` to `to` (negative if `to` is earlier). */
+export function daysBetween(from: string, to: string): number {
+  return Math.round((parse(to).getTime() - parse(from).getTime()) / 86_400_000);
+}
+
+/** First day of the month of `date`, e.g. 2026-12-10 -> 2026-12-01. */
+export function startOfMonth(date: string): string {
+  return `${date.slice(0, 7)}-01`;
+}

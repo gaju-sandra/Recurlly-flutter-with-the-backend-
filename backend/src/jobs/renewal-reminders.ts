@@ -1,16 +1,18 @@
 import { pool } from '../db/pool.js';
 import { addDays, nextRenewalDate, today, type Frequency } from '../lib/dates.js';
+import { inDays, longDate, money, renderEmail } from '../lib/email-template.js';
 import { sendEmail } from '../lib/mailer.js';
+import { getSettingsForUsers } from '../lib/settings.js';
 
-// Emails each user REMINDER_DAYS_BEFORE days (default 2) before:
+// Emails each user some days before (their "reminder_days_before" setting, default 2):
 //   * an active subscription renews       ("Netflix renews in 2 days: $17.99")
 //   * a free trial ends                   ("Your Figma trial ends in 2 days")
+// Users with "reminder_emails": false get nothing.
 // Safe to run as often as you like: reminders_sent makes sure each email goes out only once.
-
-const DAYS_BEFORE = Number(process.env.REMINDER_DAYS_BEFORE ?? 2);
 
 export interface Row {
   id: number;
+  user_id: number;
   name: string;
   price_cents: number;
   currency: string;
@@ -24,71 +26,49 @@ export interface Row {
 
 export interface ReminderResult {
   date: string;
-  dueOn: string;
   checked: number;
-  sent: { subscription_id: number; name: string; kind: string; to: string }[];
+  sent: { subscription_id: number; name: string; kind: string; due_date: string; to: string }[];
   failed: { subscription_id: number; error: string }[];
 }
 
-const money = (cents: number, currency: string) =>
-  new Intl.NumberFormat('en-US', { style: 'currency', currency }).format(cents / 100);
-
-const longDate = (date: string) =>
-  new Date(`${date}T00:00:00Z`).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'UTC' });
-
-// Subscription names are typed by users, so escape them before putting them in HTML.
-const escapeHtml = (s: string) =>
-  s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
-
-export function buildEmail(row: Row, kind: 'renewal' | 'trial_end', dueOn: string) {
-  const price = money(row.price_cents, row.currency.trim());
-  const when = DAYS_BEFORE === 1 ? 'tomorrow' : `in ${DAYS_BEFORE} days`;
-  const hello = row.user_name ? `Hi ${row.user_name},` : 'Hi,';
-  const subject =
-    kind === 'renewal' ? `${row.name} renews ${when}: ${price}` : `Your ${row.name} free trial ends ${when}`;
-  const line =
-    kind === 'renewal'
-      ? `${row.name} will charge you ${price} on ${longDate(dueOn)}.`
-      : `Your free trial of ${row.name} ends on ${longDate(dueOn)}. After that you'll be charged ${price} (${row.frequency}).`;
-  const advice =
-    kind === 'renewal'
-      ? 'Still using it? Nothing to do. If not, cancel it before the charge.'
-      : "If you don't want to keep it, cancel before the trial ends.";
-
-  const text = `${hello}\n\n${line}\n${advice}\n\n- Recurrly`;
-  const html = `
-  <div style="font-family:Arial,sans-serif;background:#fff9e3;padding:24px;color:#081126">
-    <div style="max-width:480px;margin:0 auto;background:#ffffff;border-radius:16px;padding:24px">
-      <p style="margin:0 0 4px;font-size:13px;color:#ea7a53;font-weight:bold;letter-spacing:1px">RECURRLY</p>
-      <h2 style="margin:0 0 16px;font-size:20px">${escapeHtml(subject)}</h2>
-      <p style="margin:0 0 12px">${escapeHtml(hello)}</p>
-      <p style="margin:0 0 12px">${escapeHtml(line)}</p>
-      <div style="background:#ea7a53;color:#ffffff;border-radius:12px;padding:16px;margin:16px 0">
-        <div style="font-size:13px">${kind === 'renewal' ? 'Amount due' : 'Price after trial'}</div>
-        <div style="font-size:26px;font-weight:bold">${escapeHtml(price)}</div>
-        <div style="font-size:13px">${escapeHtml(longDate(dueOn))}</div>
-      </div>
-      <p style="margin:0;color:#555">${escapeHtml(advice)}</p>
-    </div>
-  </div>`;
-  return { to: row.email, subject, text, html };
+export function buildEmail(row: Row, kind: 'renewal' | 'trial_end', dueOn: string, daysBefore: number) {
+  const price = money(row.price_cents, row.currency);
+  const when = inDays(daysBefore);
+  return renderEmail(row.email, {
+    subject: kind === 'renewal' ? `${row.name} renews ${when}: ${price}` : `Your ${row.name} free trial ends ${when}`,
+    hello: row.user_name ? `Hi ${row.user_name},` : 'Hi,',
+    line:
+      kind === 'renewal'
+        ? `${row.name} will charge you ${price} on ${longDate(dueOn)}.`
+        : `Your free trial of ${row.name} ends on ${longDate(dueOn)}. After that you'll be charged ${price} (${row.frequency}).`,
+    box: { label: kind === 'renewal' ? 'Amount due' : 'Price after trial', value: price, caption: longDate(dueOn) },
+    advice:
+      kind === 'renewal'
+        ? 'Still using it? Nothing to do. If not, cancel it before the charge.'
+        : "If you don't want to keep it, cancel before the trial ends.",
+  });
 }
 
 /** Sends every reminder that is due. `date` lets you pretend today is another day (for testing). */
 export async function runRenewalReminders(date: string = today()): Promise<ReminderResult> {
-  const dueOn = addDays(date, DAYS_BEFORE);
-  const result: ReminderResult = { date, dueOn, checked: 0, sent: [], failed: [] };
+  const result: ReminderResult = { date, checked: 0, sent: [], failed: [] };
 
   const { rows } = await pool.query<Row>(`
-    SELECT s.id, s.name, s.price_cents, s.currency, s.frequency, s.status, s.start_date, s.trial_ends_at,
+    SELECT s.id, s.user_id, s.name, s.price_cents, s.currency, s.frequency, s.status, s.start_date, s.trial_ends_at,
            u.email, u.name AS user_name
     FROM subscriptions s
     JOIN users u ON u.id = s.user_id
     WHERE s.status IN ('active', 'trial')
   `);
+  const settings = await getSettingsForUsers([...new Set(rows.map((r) => r.user_id))]);
 
   for (const row of rows) {
     result.checked += 1;
+    const userSettings = settings.get(row.user_id)!;
+    if (!userSettings.reminder_emails) continue;
+    const daysBefore = userSettings.reminder_days_before;
+    const dueOn = addDays(date, daysBefore);
+
     let kind: 'renewal' | 'trial_end' | null = null;
     if (row.status === 'active' && nextRenewalDate(row.start_date, row.frequency, date) === dueOn) kind = 'renewal';
     if (row.status === 'trial' && row.trial_ends_at === dueOn) kind = 'trial_end';
@@ -103,8 +83,8 @@ export async function runRenewalReminders(date: string = today()): Promise<Remin
     if (claim.rowCount === 0) continue;
 
     try {
-      await sendEmail(buildEmail(row, kind, dueOn));
-      result.sent.push({ subscription_id: row.id, name: row.name, kind, to: row.email });
+      await sendEmail(buildEmail(row, kind, dueOn, daysBefore));
+      result.sent.push({ subscription_id: row.id, name: row.name, kind, due_date: dueOn, to: row.email });
     } catch (error) {
       // Release the claim so the next run tries again.
       await pool.query('DELETE FROM reminders_sent WHERE subscription_id = $1 AND kind = $2 AND due_date = $3', [
@@ -116,14 +96,4 @@ export async function runRenewalReminders(date: string = today()): Promise<Remin
     }
   }
   return result;
-}
-
-/** Runs the reminders now, then once every hour while the server is up. */
-export function scheduleRenewalReminders(): void {
-  const run = () =>
-    runRenewalReminders()
-      .then((r) => r.sent.length + r.failed.length > 0 && console.log('[reminders]', JSON.stringify(r)))
-      .catch((error) => console.error('[reminders] run failed:', error));
-  run();
-  setInterval(run, 60 * 60 * 1000);
 }
