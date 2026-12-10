@@ -8,7 +8,8 @@
     "db:create": "tsx --env-file=.env src/db/create-database.ts",
     "db:migrate": "tsx --env-file=.env src/db/migrate.ts",
     "typecheck": "tsc --noEmit",
-    "db:seed": "tsx --env-file=.env src/db/seed.ts"
+    "db:seed": "tsx --env-file=.env src/db/seed.ts",
+    "test": "tsx --env-file=.env --test --test-concurrency=1 \"test/**/*.test.ts\""
   },
   "keywords": [],
   "author": "",

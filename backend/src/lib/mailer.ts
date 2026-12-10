@@ -3,8 +3,10 @@ import nodemailer from 'nodemailer';
 // Sends email through any SMTP server (Gmail, Outlook, Brevo, Mailtrap...).
 // The settings come from .env. If SMTP_HOST is empty, emails are NOT sent:
 // they are printed in the terminal instead, so you can develop without an email account.
+// During automated tests (NODE_ENV=test) emails are only collected in `outbox`.
 
-const host = process.env.SMTP_HOST;
+const isTest = process.env.NODE_ENV === 'test';
+const host = isTest ? undefined : process.env.SMTP_HOST;
 const port = Number(process.env.SMTP_PORT ?? 587);
 const from = process.env.MAIL_FROM ?? 'Recurrly <no-reply@recurrly.local>';
 
@@ -26,7 +28,14 @@ export interface Email {
   html: string;
 }
 
+/** Emails "sent" during tests, so tests can check them. */
+export const outbox: Email[] = [];
+
 export async function sendEmail(email: Email): Promise<void> {
+  if (isTest) {
+    outbox.push(email);
+    return;
+  }
   if (!transport) {
     console.log(`\n[email preview, not sent] To: ${email.to}\nSubject: ${email.subject}\n${email.text}\n`);
     return;
