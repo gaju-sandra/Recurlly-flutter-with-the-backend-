@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { pool } from '../db/pool.js';
+import { nextRenewalDate, type Frequency } from '../lib/dates.js';
 
 // JSON field names match the database columns (snake_case), e.g. "price_cents".
 // Money is in cents: 15.49 -> 1549.
@@ -22,6 +23,18 @@ const EDITABLE_FIELDS = [
 
 const REQUIRED_FIELDS = ['name', 'price_cents', 'frequency', 'status', 'start_date'] as const;
 
+// Adds "next_renewal_date" (calculated, not stored) to every subscription we send back.
+// It's null for paused or cancelled subscriptions, which won't renew.
+// For a trial, the first charge happens when the trial ends, so billing counts from trial_ends_at.
+function withRenewal<T extends { start_date: string; frequency: Frequency; status: string; trial_ends_at: string | null }>(
+  row: T,
+) {
+  let next: string | null = null;
+  if (row.status === 'active') next = nextRenewalDate(row.start_date, row.frequency);
+  if (row.status === 'trial') next = nextRenewalDate(row.trial_ends_at ?? row.start_date, row.frequency);
+  return { ...row, next_renewal_date: next };
+}
+
 export const subscriptionsRouter = Router();
 
 // GET /subscriptions               -> every subscription
@@ -32,7 +45,7 @@ subscriptionsRouter.get('/', async (req, res) => {
     typeof userId === 'string'
       ? await pool.query('SELECT * FROM subscriptions WHERE user_id = $1 ORDER BY created_at', [userId])
       : await pool.query('SELECT * FROM subscriptions ORDER BY created_at');
-  res.json(result.rows);
+  res.json(result.rows.map(withRenewal));
 });
 
 // GET /subscriptions/:id -> one subscription
@@ -42,7 +55,7 @@ subscriptionsRouter.get('/:id', async (req, res) => {
     res.status(404).json({ error: 'Subscription not found' });
     return;
   }
-  res.json(result.rows[0]);
+  res.json(withRenewal(result.rows[0]));
 });
 
 // POST /subscriptions  body: { "user_id": "...", "name": "Netflix", "price_cents": 1549, ... }
@@ -63,7 +76,7 @@ subscriptionsRouter.post('/', async (req, res) => {
     `INSERT INTO subscriptions (${columns.join(', ')}) VALUES (${placeholders.join(', ')}) RETURNING *`,
     values,
   );
-  res.status(201).json(result.rows[0]);
+  res.status(201).json(withRenewal(result.rows[0]));
 });
 
 // PATCH /subscriptions/:id  body: only the fields to change, e.g. { "status": "paused" }
@@ -87,7 +100,7 @@ subscriptionsRouter.patch('/:id', async (req, res) => {
     res.status(404).json({ error: 'Subscription not found' });
     return;
   }
-  res.json(result.rows[0]);
+  res.json(withRenewal(result.rows[0]));
 });
 
 // DELETE /subscriptions/:id -> removes it (and its payments, via ON DELETE CASCADE)

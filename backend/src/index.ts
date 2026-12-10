@@ -1,4 +1,7 @@
 import express, { type ErrorRequestHandler } from 'express';
+import { scheduleRenewalReminders } from './jobs/renewal-reminders.js';
+import { emailEnabled } from './lib/mailer.js';
+import { remindersRouter } from './routes/reminders.js';
 import { subscriptionsRouter } from './routes/subscriptions.js';
 import { usersRouter } from './routes/users.js';
 
@@ -15,6 +18,7 @@ app.get('/health', (req, res) => {
 
 app.use('/users', usersRouter);
 app.use('/subscriptions', subscriptionsRouter);
+app.use('/reminders', remindersRouter);
 
 // Anything else -> 404.
 app.use((req, res) => {
@@ -52,4 +56,6 @@ const PORT = 4000;
 // '0.0.0.0' = accept connections from other devices on your Wi-Fi, not just this PC.
 app.listen(PORT, '0.0.0.0', () => {
   console.log(`Recurrly API listening on http://localhost:${PORT}`);
+  console.log(emailEnabled ? 'Reminder emails: ON (SMTP configured)' : 'Reminder emails: preview only (set SMTP_HOST in .env to send)');
+  scheduleRenewalReminders();
 });
