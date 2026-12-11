@@ -1,5 +1,8 @@
 {
-  // The Flutter app builds Android itself (flutter run). Stop the Java extension from importing
-  // app/android with Gradle, which caused "Timeout waiting to lock build logic queue" errors.
-  "java.import.gradle.enabled": false
+  // The Flutter app builds Android itself (flutter run). Keep VS Code's Java and Gradle extensions
+  // from importing app/android, which caused "Timeout waiting to lock build logic queue" errors.
+  "java.import.gradle.enabled": false,
+  // Gradle for Java extension: don't run its Gradle build server or scan for Gradle tasks here.
+  "java.gradle.buildServer.enabled": "off",
+  "gradle.autoDetect": "off"
 }
